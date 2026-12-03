@@ -1,10 +1,14 @@
 import dotenv
 import os
 from openai import OpenAI
-from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
+from openai.types.chat import ChatCompletionMessageParam
 import tiktoken
+from transformers import AutoTokenizer, PreTrainedTokenizerBase
 
 dotenv.load_dotenv()
+
+# GROQ_API_KEY
+# HF_TOKEN
 
 
 class ChatBot:
@@ -35,10 +39,28 @@ class ChatBot:
                 "role": "user", 'content': message
             }
         )
-        response: ChatCompletion = self.llm.chat.completions.create(
-            model='openai/gpt-oss-20b', messages=self.messages)
+        response = self.llm.chat.completions.create(
+            model='openai/gpt-oss-20b',
 
-        response_text: str = response.choices[0].message.content or ""
+            messages=self.messages,
+            stream=True,
+            stream_options={'include_usage': True}
+        )
+
+        response_text: str = ""
+
+        for chunk in response:
+            if chunk.choices:
+                delta: str | None = chunk.choices[0].delta.content
+                if delta:
+                    print(delta, end="", flush=True)
+                    response_text += delta
+
+            if chunk.usage:
+                self.total_tokens += chunk.usage.total_tokens
+                self.input_token += chunk.usage.prompt_tokens
+                self.output_token += chunk.usage.completion_tokens
+
         self.messages.append(
             {
                 "role": "assistant", 'content': response_text
@@ -49,14 +71,13 @@ class ChatBot:
             # Keep the system prompt at index 0 and only the latest 5 conversation turns.
             del self.messages[1:-self.MAX_HISTORY_MESSAGES]
 
-        if response.usage:
-            self.total_tokens += response.usage.total_tokens
-            self.input_token += response.usage.prompt_tokens
-            self.output_token += response.usage.completion_tokens
         return response_text
 
     def chat(self) -> None:
-        encoding: tiktoken.Encoding = tiktoken.get_encoding('cl100k_base')
+        tokenizer: PreTrainedTokenizerBase | None = AutoTokenizer.from_pretrained(
+            'unsloth/Meta-Llama-3.1-8B')
+        if tokenizer is None:
+            raise RuntimeError('Tokenizer load failed')
         while True:
             user_input: str = input(
                 'ask something or press q to terminate: ').strip()
@@ -67,13 +88,15 @@ class ChatBot:
 
             if not user_input:
                 continue
-            token_count: int = len(encoding.encode(user_input))
+            token_count: int = len(tokenizer.encode(user_input))
             print(f'tokens {token_count}')
-            if token_count > 200:
+            if token_count > 20:
                 print('limit exceeded, try something else')
                 continue
-            bot_answer: str = self.bot(user_input)
-            print(bot_answer)
+            if self.total_tokens > 200:
+                print('Daily token limit exceeded. Ask something tomorrow.')
+                break
+            self.bot(user_input)
 
     def report(self) -> None:
         message: ChatCompletionMessageParam
