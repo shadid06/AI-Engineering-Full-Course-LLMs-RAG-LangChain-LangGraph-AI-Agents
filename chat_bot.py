@@ -1,8 +1,8 @@
 import dotenv
 import os
 from openai import OpenAI
-from openai.types.chat import ChatCompletionMessageParam
-import tiktoken
+from openai.types.chat import ChatCompletionMessageParam, ChatCompletionSystemMessageParam
+
 from transformers import AutoTokenizer, PreTrainedTokenizerBase
 
 dotenv.load_dotenv()
@@ -18,8 +18,7 @@ class ChatBot:
             api_key=api_key,
             base_url='https://api.groq.com/openai/v1'
         )
-        self.MAX_HISTORY_TURNS: int = 5
-        self.MAX_HISTORY_MESSAGES: int = self.MAX_HISTORY_TURNS * 2
+
         self.messages: list[ChatCompletionMessageParam] = [
             {
                 'role': "system",
@@ -32,6 +31,60 @@ class ChatBot:
         self.total_tokens: int = 0
         self.input_token: int = 0
         self.output_token: int = 0
+
+        self.iteration: int = 0
+
+    def trim_message(self, max_number: int = 6) -> None:
+        system_messages: list[ChatCompletionMessageParam] = [
+            m for m in self.messages if m['role'] == 'system']
+        other_messages: list[ChatCompletionMessageParam] = [
+            m for m in self.messages if m['role'] != 'system']
+
+        if len(other_messages) <= max_number:
+            return
+
+        trimmed_messages: list[ChatCompletionMessageParam] = other_messages[-max_number:]
+        self.messages = system_messages + trimmed_messages
+
+    def summarize_messages(self, every: int = 5, keep_last: int = 4) -> None:
+        # Run only after every `every` turns.
+        if self.iteration % every != 0:
+            return
+
+        system_prompt: ChatCompletionMessageParam = self.messages[0]
+        old_messages: list[ChatCompletionMessageParam] = self.messages[1:-keep_last]
+        recent_messages: list[ChatCompletionMessageParam] = self.messages[-keep_last:]
+
+        if not old_messages:
+            return
+
+        # Send old messages as plain text so the model summarizes them
+        # instead of replying to the last question.
+        transcript: str = '\n'.join(
+            f"{m['role']}: {m.get('content', '')}" for m in old_messages)
+
+        response = self.llm.chat.completions.create(
+            model='openai/gpt-oss-20b',
+            messages=[
+                {
+                    'role': 'system',
+                    'content': 'Summarize this conversation concisely, keeping facts and decisions.'
+                },
+                {'role': 'user', 'content': transcript},
+            ]
+        )
+
+        if response.usage:
+            self.total_tokens += response.usage.total_tokens
+            self.input_token += response.usage.prompt_tokens
+            self.output_token += response.usage.completion_tokens
+
+        summary: str = response.choices[0].message.content or ''
+        summary_message: ChatCompletionSystemMessageParam = {
+            'role': 'system',
+            'content': f'Summary of the earlier conversation:\n{summary}'
+        }
+        self.messages = [system_prompt, summary_message, *recent_messages]
 
     def bot(self, message: str) -> str:
         self.messages.append(
@@ -67,9 +120,13 @@ class ChatBot:
             }
         )
 
-        if len(self.messages) > 1 + self.MAX_HISTORY_MESSAGES:
-            # Keep the system prompt at index 0 and only the latest 5 conversation turns.
-            del self.messages[1:-self.MAX_HISTORY_MESSAGES]
+        self.iteration += 1
+        # self.trim_message()
+        self.summarize_messages()
+
+        # if len(self.messages) > 1 + self.MAX_HISTORY_MESSAGES:
+        #     # Keep the system prompt at index 0 and only the latest 5 conversation turns.
+        #     del self.messages[1:-self.MAX_HISTORY_MESSAGES]
 
         return response_text
 
@@ -93,7 +150,7 @@ class ChatBot:
             if token_count > 20:
                 print('limit exceeded, try something else')
                 continue
-            if self.total_tokens > 200:
+            if self.total_tokens > 20000:
                 print('Daily token limit exceeded. Ask something tomorrow.')
                 break
             self.bot(user_input)
