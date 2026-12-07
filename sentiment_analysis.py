@@ -23,7 +23,31 @@ class Analyzer:
                 'content': '''
                 Classify the senitement of the text as positive, negative, neutral
                 '''
-            }
+            },
+            {
+                'role': 'user',
+                'content': 'I absolutely loved this product'
+            },
+            {
+                'role': 'assistant',
+                'content': 'sentiment: positive'
+            },
+            {
+                'role': 'user',
+                'content': 'The time was way too long'
+            },
+            {
+                'role': 'assistant',
+                'content': 'sentiment: negative'
+            },
+            {
+                'role': 'user',
+                'content': 'nothing special about this'
+            },
+            {
+                'role': 'assistant',
+                'content': 'sentiment: neutral'
+            },
         ]
         # self.total_tokens: int = 0
         # self.input_token: int = 0
